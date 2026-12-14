@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>台灣人口推估 Taiwan Population Projection（示意）</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#eef2f7;color:#1d2a3a}
+header{background:linear-gradient(135deg,#1f4e79,#2e86ab);color:#fff;padding:22px 16px}
+header h1{margin:0;font-size:1.55rem}header p{margin:6px 0 0;opacity:.92;font-size:.92rem}
+.badge{display:inline-block;background:#fff3cd;color:#664d03;border-radius:999px;padding:2px 10px;font-size:.8rem;font-weight:700;margin-top:8px}
+main{max-width:1100px;margin:auto;padding:14px;display:grid;gap:14px}
+.card{background:#fff;border:1px solid #d5e0ec;border-radius:14px;padding:16px;box-shadow:0 2px 10px rgba(30,70,110,.07)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
+label{font-size:.88rem;font-weight:600;display:block}select,input[type=range]{width:100%;margin-top:6px}
+.val{font-weight:400;color:#5b6d80;font-size:.85rem}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{background:#eaf2fa;border-radius:12px;padding:12px}.kpi b{font-size:1.22rem;display:block}.kpi span{font-size:.82rem;color:#5b6d80}
+table{width:100%;border-collapse:collapse;font-size:.88rem}th,td{padding:6px 7px;border-bottom:1px solid #e3ebf3;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}.scroll{overflow-x:auto}
+canvas{width:100%;height:auto;display:block;background:#fbfdff;border:1px solid #dfe9f2;border-radius:10px}
+.note{font-size:.86rem;color:#5b6d80;line-height:1.6}
+footer{max-width:1100px;margin:auto;padding:8px 16px 28px;font-size:.83rem;color:#64788c;line-height:1.6}
+.pos{color:#b3541e}.neg{color:#1f6f43}
+</style></head><body>
+<header><h1>👥 台灣人口推估</h1><p>Taiwan Population Projection — 世代組成法（cohort-component）縣市別推估、扶養比與長照需求情境</p>
+<span class="badge">示意假設，非官方推估</span></header>
+<main>
+<section class="card"><h2>推估假設（示意）</h2><div class="grid">
+<label>檢視縣市<select id="county"></select></label>
+<label>推估至<select id="horizon"><option value="2045">2045 年</option><option value="2055" selected>2055 年</option><option value="2065">2065 年</option></select></label>
+<label>總生育率 TFR <span class="val" id="tfrVal"></span><input type="range" id="tfr" min="0.6" max="2.1" step="0.05" value="1.0"></label>
+<label>死亡率倍率 <span class="val" id="mortVal"></span><input type="range" id="mort" min="0.6" max="1.4" step="0.05" value="1"></label>
+<label>縣市間遷移強度 <span class="val" id="migVal"></span><input type="range" id="mig" min="0" max="2" step="0.1" value="1"></label>
+<label>國際淨遷移（人／5年，全體）<span class="val" id="extVal"></span><input type="range" id="ext" min="-100000" max="200000" step="10000" value="0"></label>
+</div><p class="note">方法：18 個五歲年齡組（0–4 … 85+），每 5 年一步——各組依存活率老化至下一組、85+ 組累積；出生數由 20–44 歲女性（假設佔 49%）與生育率年齡分布推算；縣市間遷移以遷移矩陣計算，內部遷移總和守恆。起始人口為示意近似值（非戶籍統計），僅供方法演示。</p></section>
+
+<section class="card"><h2 id="kpiTitle">結果</h2><div class="kpis" id="kpis"></div>
+<canvas id="chart" width="960" height="380" aria-label="年齡結構圖"></canvas>
+<p class="note">年齡結構：淺色＝2025 年起始（示意），深色＝推估終年。扶養比＝(0–14＋65+)／15–64；老化指數＝65+／0–14×100。長照需求以示意失能率估算：65–74 歲 4%、75–84 歲 14%、85+ 歲 35%。</p></section>
+
+<section class="card"><h2>各縣市終年比較</h2><div class="scroll" id="countyTable"></div></section>
+
+<section class="card"><h2>遷移矩陣（第一步，淨流量）</h2><div class="scroll" id="migTable"></div>
+<p class="note">列＝遷出縣市、欄＝遷入縣市，單位：萬人／5 年。對角線為不遷移（—）。內部遷移只在縣市間重新分配，全體總和不變；國際淨遷移另行加計。</p></section>
+
+<section class="card"><h2>敏感度分析（全體，終年）</h2><div class="scroll" id="sensTable"></div>
+<p class="note">固定其他假設，逐一改變生育、死亡與遷移，比較終年總人口、老年扶養比與長照需求人數。</p></section>
+</main>
+<footer>免責聲明：本頁為教學示意模型，起始人口、存活率、生育分布、遷移矩陣與失能率皆為示意假設，非官方推估，不構成政策或投資建議。正式人口推估請以國家發展委員會「人口推估報告」與內政部戶政司統計為準。</footer>
+
+<script>
+"use strict";
+var AGE_LABELS=[];for(var i=0;i<17;i++)AGE_LABELS.push((i*5)+"-"+(i*5+4));AGE_LABELS.push("85+");
+var N=18;
+// Illustrative counties: total (persons, approximate scale only), aging tilt, out-migration rate/5yr, attractiveness.
+var COUNTIES=[
+ {key:"newtaipei",name:"新北市",total:4040000,aging:0.05,out:0.020,attr:1.00},
+ {key:"taipei",name:"臺北市",total:2500000,aging:0.22,out:0.030,attr:0.85},
+ {key:"taoyuan",name:"桃園市",total:2320000,aging:-0.10,out:0.015,attr:1.15},
+ {key:"taichung",name:"臺中市",total:2850000,aging:-0.02,out:0.016,attr:1.05},
+ {key:"tainan",name:"臺南市",total:1860000,aging:0.14,out:0.020,attr:0.70},
+ {key:"kaohsiung",name:"高雄市",total:2740000,aging:0.12,out:0.020,attr:0.75},
+ {key:"yunlin",name:"雲林縣",total:660000,aging:0.34,out:0.035,attr:0.25},
+ {key:"hualien",name:"花蓮縣",total:320000,aging:0.30,out:0.032,attr:0.22}];
+var BASE_SHARES=[0.040,0.045,0.052,0.058,0.065,0.072,0.078,0.082,0.080,0.078,0.072,0.064,0.056,0.047,0.038,0.028,0.018,0.012];
+var SURVIVAL=[0.998,0.999,0.999,0.998,0.997,0.996,0.995,0.993,0.990,0.985,0.978,0.965,0.945,0.915,0.870,0.800,0.680,0.450];
+var FERT_WEIGHTS={4:0.12,5:0.32,6:0.34,7:0.17,8:0.05}; // ages 20-44, sums to 1
+var LTC_PREV={13:0.04,14:0.04,15:0.14,16:0.14,17:0.35};
+function initialPop(county){var w=BASE_SHARES.map(function(s,idx){
+  var tilt=idx>=13?1+county.aging:(idx<=2?1-county.aging*0.7:1);return s*tilt;});
+ var sum=w.reduce(function(a,b){return a+b;},0);
+ return w.map(function(x){return county.total*x/sum;});}
+function sum(a){return a.reduce(function(x,y){return x+y;},0);}
+// One 5-year cohort step for a single population (no migration). Pure.
+function stepCohort(pop,params){params=params||{};
+ var surv=params.survival||SURVIVAL,mort=params.mortalityScale==null?1:params.mortalityScale;
+ var tfr=params.tfr==null?1:params.tfr,infant=params.infantSurvival==null?0.997:params.infantSurvival;
+ var next=new Array(N).fill(0);
+ for(var i=0;i<N;i++){var s=1-(1-surv[i])*mort;s=Math.min(1,Math.max(0,s));
+  var dest=i<N-1?i+1:N-1;next[dest]+=pop[i]*s;}
+ var births=0;Object.keys(FERT_WEIGHTS).forEach(function(k){births+=0.49*pop[+k]*FERT_WEIGHTS[k];});
+ next[0]+=tfr*births*infant;return next;}
+function birthsInStep(pop,tfr){var b=0;Object.keys(FERT_WEIGHTS).forEach(function(k){b+=0.49*pop[+k]*FERT_WEIGHTS[k];});
+ return (tfr==null?1:tfr)*b;}
+function buildMigrationMatrix(){return COUNTIES.map(function(c,i){var denom=0;
+ COUNTIES.forEach(function(d,j){if(j!==i)denom+=d.attr;});
+ return COUNTIES.map(function(d,j){return j===i?0:c.out*d.attr/denom;});});}
+// flows[i][j] persons moving i->j; net[j] change. Internal migration conserves total.
+function migrationFlows(pops,matrix,intensity){intensity=intensity==null?1:intensity;
+ var flows=pops.map(function(p,i){var tot=sum(p);
+  return matrix[i].map(function(r){return tot*r*intensity;});});
+ var net=pops.map(function(_,j){var v=0;
+  for(var i=0;i<pops.length;i++){v+=flows[i][j]-flows[j][i];}return v;});
+ return{flows:flows,net:net};}
+function applyMigration(pops,matrix,intensity,external){var mf=migrationFlows(pops,matrix,intensity);
+ var attrSum=sum(COUNTIES.map(function(c){return c.attr;}));
+ return pops.map(function(p,j){var tot=sum(p),share=tot>0?mf.net[j]/tot:0;
+  var extShare=(external||0)*(COUNTIES[j].attr/attrSum);
+  // Migrants assumed working-age concentrated: distribute net by age weights.
+  var w=p.map(function(v,idx){var f=(idx>=3&&idx<=9)?2.2:(idx>=13?0.35:0.8);return v*f;});
+  var wsum=sum(w);
+  return p.map(function(v,idx){var add=wsum>0?(mf.net[j]+extShare)*w[idx]/wsum:0;
+   return Math.max(0,v+add);});});}
+function dependency(pop){var youth=pop[0]+pop[1]+pop[2],old=0,work=0,i;
+ for(i=3;i<=12;i++)work+=pop[i];for(i=13;i<N;i++)old+=pop[i];
+ return{youth:youth,working:work,old:old,total:sum(pop),
+  totalDep:work>0?(youth+old)/work:0,oldDep:work>0?old/work:0,youthDep:work>0?youth/work:0,
+  agingIndex:youth>0?old/youth*100:0,oldShare:sum(pop)>0?old/sum(pop):0};}
+function ltcDemand(pop){var d=0;Object.keys(LTC_PREV).forEach(function(k){d+=pop[+k]*LTC_PREV[k];});
+ return{demand:d,institutionalBeds:d*0.25,homeCare:d*0.75,careWorkers:d/6};}
+// Full projection. params:{tfr,mortalityScale,migrationIntensity,external,steps,matrix,initial}
+function project(params){params=params||{};var steps=params.steps==null?6:params.steps;
+ var matrix=params.matrix||buildMigrationMatrix();
+ var pops=params.initial?params.initial.map(function(p){return p.slice();})
+   :COUNTIES.map(initialPop);
+ var snaps=[{year:2025,pops:pops.map(function(p){return p.slice();})}];
+ for(var s=0;s<steps;s++){
+  pops=pops.map(function(p){return stepCohort(p,params);});
+  pops=applyMigration(pops,matrix,params.migrationIntensity,params.external);
+  snaps.push({year:2025+(s+1)*5,pops:pops.map(function(p){return p.slice();})});}
+ return snaps;}
+function aggregate(pops){var out=new Array(N).fill(0);
+ pops.forEach(function(p){p.forEach(function(v,i){out[i]+=v;});});return out;}
+function sensitivity(base){base=base||{};
+ var variants=[["基準",{}],["TFR 0.8",{tfr:0.8}],["TFR 1.2",{tfr:1.2}],["TFR 1.5",{tfr:1.5}],
+  ["死亡率 ×0.8（長壽）",{mortalityScale:0.8}],["死亡率 ×1.2",{mortalityScale:1.2}],
+  ["無縣市間遷移",{migrationIntensity:0}],["遷移 ×2",{migrationIntensity:2}]];
+ return variants.map(function(v){var p=Object.assign({},base,v[1]);
+  var snaps=project(p),last=aggregate(snaps[snaps.length-1].pops),dep=dependency(last);
+  return{label:v[0],total:dep.total,oldDep:dep.oldDep,oldShare:dep.oldShare,ltc:ltcDemand(last).demand};});}
+function $(id){return document.getElementById(id);}
+function wan(x){return (x/10000).toFixed(1)+" 萬";}
+function params(){return{tfr:+$("tfr").value,mortalityScale:+$("mort").value,
+ migrationIntensity:+$("mig").value,external:+$("ext").value,
+ steps:Math.round((+$("horizon").value-2025)/5)};}
+function draw(start,end){var cv=$("chart");if(!cv||!cv.getContext)return;var ctx=null;
+ try{ctx=cv.getContext("2d");}catch(e){ctx=null;}if(!ctx)return;
+ var W=cv.width,H=cv.height,padL=64,rowH=(H-40)/N,maxV=Math.max.apply(null,start.concat(end))*1.05;
+ ctx.clearRect(0,0,W,H);ctx.font="12px sans-serif";
+ for(var i=0;i<N;i++){var y=14+(N-1-i)*rowH;
+  ctx.fillStyle="#5b6d80";ctx.fillText(AGE_LABELS[i],8,y+rowH*0.68);
+  ctx.fillStyle="#c7d9ec";ctx.fillRect(padL,y+2,(W-padL-20)*start[i]/maxV,rowH-5);
+  ctx.fillStyle="#1f4e79";ctx.fillRect(padL,y+rowH*0.42,(W-padL-20)*end[i]/maxV,rowH*0.42);}
+ ctx.fillStyle="#5b6d80";ctx.fillText("淺＝2025（示意） 深＝終年",padL,H-6);}
+function render(){var p=params(),ci=+$("county").value;
+ $("tfrVal").textContent=p.tfr.toFixed(2);$("mortVal").textContent="×"+p.mortalityScale.toFixed(2);
+ $("migVal").textContent="×"+p.migrationIntensity.toFixed(1);$("extVal").textContent=p.external.toLocaleString();
+ var snaps=project(p),last=snaps[snaps.length-1],year=last.year;
+ var pop=last.pops[ci],dep=dependency(pop),ltc=ltcDemand(pop),start=snaps[0].pops[ci];
+ $("kpiTitle").textContent=COUNTIES[ci].name+" — "+year+" 年推估（示意）";
+ $("kpis").innerHTML=[["總人口",wan(dep.total)],["65+ 占比",(dep.oldShare*100).toFixed(1)+"%"],
+  ["總扶養比",(dep.totalDep*100).toFixed(1)],["老年扶養比",(dep.oldDep*100).toFixed(1)],
+  ["老化指數",dep.agingIndex.toFixed(0)],["長照需求",wan(ltc.demand)+"人"],
+  ["機構床位需求（25%）",wan(ltc.institutionalBeds)],["照服人力需求（1:6）",wan(ltc.careWorkers)]]
+  .map(function(k){return '<div class="kpi"><span>'+k[0]+'</span><b>'+k[1]+'</b></div>';}).join("");
+ draw(start,pop);
+ $("countyTable").innerHTML="<table><tr><th>縣市</th><th>"+year+" 人口</th><th>較2025</th><th>65+占比</th><th>老年扶養比</th><th>老化指數</th><th>長照需求</th></tr>"+
+  COUNTIES.map(function(c,j){var d=dependency(last.pops[j]),d0=dependency(snaps[0].pops[j]);
+   var ch=(d.total/d0.total-1)*100;
+   return "<tr><td>"+c.name+"</td><td>"+wan(d.total)+"</td><td class='"+(ch>=0?"pos":"neg")+"'>"+(ch>=0?"+":"")+ch.toFixed(1)+"%</td><td>"+
+   (d.oldShare*100).toFixed(1)+"%</td><td>"+(d.oldDep*100).toFixed(1)+"</td><td>"+d.agingIndex.toFixed(0)+"</td><td>"+wan(ltcDemand(last.pops[j]).demand)+"</td></tr>";}).join("")+"</table>";
+ var mf=migrationFlows(snaps[0].pops,buildMigrationMatrix(),p.migrationIntensity);
+ $("migTable").innerHTML="<table><tr><th>遷出＼遷入</th>"+COUNTIES.map(function(c){return "<th>"+c.name+"</th>";}).join("")+"<th>淨遷移</th></tr>"+
+  COUNTIES.map(function(c,i){return "<tr><td>"+c.name+"</td>"+COUNTIES.map(function(_,j){
+   return "<td>"+(i===j?"—":(mf.flows[i][j]/10000).toFixed(2))+"</td>";}).join("")+
+   "<td class='"+(mf.net[i]>=0?"pos":"neg")+"'>"+(mf.net[i]>=0?"+":"")+(mf.net[i]/10000).toFixed(2)+"</td></tr>";}).join("")+"</table>";
+ $("sensTable").innerHTML="<table><tr><th>情境</th><th>終年總人口（8縣市合計）</th><th>老年扶養比</th><th>65+占比</th><th>長照需求</th></tr>"+
+  sensitivity(p).map(function(s){return "<tr><td>"+s.label+"</td><td>"+wan(s.total)+"</td><td>"+(s.oldDep*100).toFixed(1)+
+   "</td><td>"+(s.oldShare*100).toFixed(1)+"%</td><td>"+wan(s.ltc)+"人</td></tr>";}).join("")+"</table>";}
+COUNTIES.forEach(function(c,i){var o=document.createElement("option");o.value=i;o.textContent=c.name;$("county").appendChild(o);});
+["county","horizon","tfr","mort","mig","ext"].forEach(function(id){$(id).addEventListener("input",render);$(id).addEventListener("change",render);});
+render();
+window.__app={AGE_LABELS:AGE_LABELS,COUNTIES:COUNTIES,SURVIVAL:SURVIVAL,FERT_WEIGHTS:FERT_WEIGHTS,LTC_PREV:LTC_PREV,
+ initialPop:initialPop,stepCohort:stepCohort,birthsInStep:birthsInStep,buildMigrationMatrix:buildMigrationMatrix,
+ migrationFlows:migrationFlows,applyMigration:applyMigration,dependency:dependency,ltcDemand:ltcDemand,
+ project:project,aggregate:aggregate,sensitivity:sensitivity,sum:sum};
+</script></body></html>
